@@ -1,0 +1,55 @@
+---
+- name: Check whether local RPM package is installed
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - -q
+      - "{{ item.value.package }}"
+  register: local_rpm_check
+  changed_when: false
+  failed_when: false
+
+
+- name: Copy RPM installer to destination
+  ansible.builtin.copy:
+    src: "{{ item.value.installer.source }}"
+    dest: "{{ item.value.installer.destination }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when: local_rpm_check.rc != 0
+
+- name: Copy approved RPM signing key
+  ansible.builtin.copy:
+    src: "{{ item.value.installer.gpg_key }}"
+    dest: "/var/tmp/{{ item.value.installer.gpg_key }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when: local_rpm_check.rc != 0
+
+- name: Import approved RPM signing key
+  ansible.builtin.rpm_key:
+    key: "/var/tmp/{{ item.value.installer.gpg_key }}"
+    fingerprint: "{{ item.value.installer.gpg_fingerprint }}"
+    state: present
+  when: local_rpm_check.rc != 0
+
+
+- name: Install local RPM package
+  ansible.builtin.dnf:
+    name: "{{ item.value.installer.destination }}"
+    state: present
+    disable_gpg_check: false
+  when: local_rpm_check.rc != 0
+
+
+- name: Verify local RPM package installation
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - -q
+      - "{{ item.value.package }}"
+  register: local_rpm_verify
+  changed_when: false
+  failed_when: local_rpm_verify.rc != 0
