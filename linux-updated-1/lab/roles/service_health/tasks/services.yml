@@ -1,0 +1,22 @@
+---
+- name: Gather service information
+  ansible.builtin.service_facts:
+
+- name: Check configured service running status
+  ansible.builtin.debug:
+    msg:
+      service: "{{ item.key }}"
+      service_name: "{{ item.value.service | default('N/A') }}"
+      running: >-
+        {{
+          (
+            ansible_facts['services'].get(
+              (item.value.service | default('')) + '.service', {}
+            ).get('state', 'unknown') == 'running'
+          )
+          if item.value.service is defined
+          else 'N/A'
+        }}
+  loop: "{{ service_catalogue | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"

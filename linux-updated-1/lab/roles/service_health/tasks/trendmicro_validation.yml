@@ -1,0 +1,183 @@
+---
+# --------------------------------------------------
+# 1. Validate selected mode
+# --------------------------------------------------
+
+- name: Validate Trend Micro verification mode
+  ansible.builtin.assert:
+    that:
+      - service_item.value.validation.mode in
+        ['installation_only', 'full_protection']
+    fail_msg: "Invalid Trend Micro validation mode"
+
+
+# --------------------------------------------------
+# 2. Check installed package
+# --------------------------------------------------
+
+- name: Check Trend Micro RPM installation
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - -q
+      - "{{ service_item.value.package }}"
+  register: tm_package
+  changed_when: false
+  failed_when: false
+
+
+# --------------------------------------------------
+# 3. Check component status
+# --------------------------------------------------
+
+- name: Check Trend Micro component status
+  ansible.builtin.command:
+    argv: "{{ service_item.value.health.argv }}"
+  register: tm_status
+  changed_when: false
+  failed_when: false
+
+
+# --------------------------------------------------
+# 4. Evaluate individual components
+# --------------------------------------------------
+
+- name: Evaluate Trend Micro components
+  ansible.builtin.set_fact:
+
+    tm_installed: >-
+      {{
+        tm_package.rc == 0
+      }}
+
+    tm_core_running: >-
+      {{
+        'ServerProtect for Linux core is running'
+        in tm_status.stdout
+      }}
+
+    tm_http_running: >-
+      {{
+        'ServerProtect for Linux httpd is running'
+        in tm_status.stdout
+      }}
+
+    tm_kernel_running: >-
+      {{
+        'splxmod module is running'
+        in tm_status.stdout
+      }}
+
+    tm_scanner_running: >-
+      {{
+        'vsapiapp is running'
+        in tm_status.stdout
+      }}
+
+    tm_cm_registered: >-
+      {{
+        'Control Manager agent is registered'
+        in tm_status.stdout
+        and
+        'not registered' not in tm_status.stdout
+      }}
+
+    # Requires a separate vendor-supported activation check.
+    # Fail closed until that check is implemented.
+    tm_activation_verified: false
+
+
+# --------------------------------------------------
+# 5. Calculate installation readiness
+# --------------------------------------------------
+
+- name: Calculate Trend Micro installation readiness
+  ansible.builtin.set_fact:
+    tm_installation_ready: >-
+      {{
+        (tm_installed | bool)
+        and (tm_core_running | bool)
+        and (tm_http_running | bool)
+      }}
+
+
+# --------------------------------------------------
+# 6. Calculate protection readiness
+# --------------------------------------------------
+
+- name: Calculate Trend Micro protection readiness
+  ansible.builtin.set_fact:
+    tm_protection_ready: >-
+      {{
+        (tm_installation_ready | bool)
+        and (tm_kernel_running | bool)
+        and (tm_scanner_running | bool)
+        and (tm_activation_verified | bool)
+        and
+        (
+          not (
+            service_item.value.installer.control_manager.enabled
+            | default(false) | bool
+          )
+          or (tm_cm_registered | bool)
+        )
+      }}
+
+
+# --------------------------------------------------
+# 7. Determine result based on catalogue mode
+# --------------------------------------------------
+
+- name: Calculate selected Trend Micro validation result
+  ansible.builtin.set_fact:
+    tm_validation_passed: >-
+      {{
+        (tm_installation_ready | bool)
+        if service_item.value.validation.mode == 'installation_only'
+        else (tm_protection_ready | bool)
+      }}
+
+
+# --------------------------------------------------
+# 8. Store reusable verification results
+# --------------------------------------------------
+
+- name: Store Trend Micro verification results
+  ansible.builtin.set_fact:
+
+    protection_validation_results: >-
+      {{
+        protection_validation_results | default({}) |
+        combine({
+          service_item.key: {
+            'validation_mode': service_item.value.validation.mode,
+            'package_installed': tm_installed | bool,
+            'core_running': tm_core_running | bool,
+            'http_running': tm_http_running | bool,
+            'kernel_module_running': tm_kernel_running | bool,
+            'scanning_component_running': tm_scanner_running | bool,
+            'activation_verified': tm_activation_verified | bool,
+            'control_manager_registered': tm_cm_registered | bool,
+            'installation_ready': tm_installation_ready | bool,
+            'protection_ready': tm_protection_ready | bool,
+            'validation_passed': tm_validation_passed | bool
+          }
+        })
+      }}
+
+    functional_results: >-
+      {{
+        functional_results |
+        combine({
+          service_item.key: tm_validation_passed | bool
+        })
+      }}
+
+
+# --------------------------------------------------
+# 9. Display validation summary
+# --------------------------------------------------
+
+- name: Display Trend Micro validation summary
+  ansible.builtin.debug:
+    msg: "{{ protection_validation_results[service_item.key] }}"

@@ -1,0 +1,126 @@
+---
+# ==================================================
+# Trend Micro ServerProtect Installation Test
+# RHEL 10
+# ==================================================
+
+- name: Test Trend Micro binary installation
+  hosts: serverc.lab.example.com
+  become: true
+  gather_facts: false
+  vars_files:
+    - service_catalogue/rhel.yml
+  vars:
+    tm: "{{ service_catalogue.trendmicro }}"
+  tasks:
+
+    # ----------------------------------------------
+    # 1. Check existing installation
+    # ----------------------------------------------
+
+    - name: Check whether Trend Micro is installed
+      ansible.builtin.stat:
+        path: "{{ tm.installer.installation_check }}"
+      register: tm_installed
+
+    # ----------------------------------------------
+    # 2. Copy installer
+    # ----------------------------------------------
+
+    - name: Copy Trend Micro installer
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/roles/infra_services/files/{{ tm.installer.source }}"
+        dest: "{{ tm.installer.destination }}"
+        owner: root
+        group: root
+        mode: '0700'
+      when: not tm_installed.stat.exists
+
+    # ----------------------------------------------
+    # 3. Verify checksum
+    # ----------------------------------------------
+
+    - name: Calculate destination installer checksum
+      ansible.builtin.stat:
+        path: "{{ tm.installer.destination }}"
+        checksum_algorithm: sha256
+      register: tm_checksum
+      when: not tm_installed.stat.exists
+
+    - name: Validate installer checksum
+      ansible.builtin.assert:
+        that:
+          - tm_checksum.stat.checksum == tm.installer.checksum
+        fail_msg: "Trend Micro installer checksum mismatch"
+        success_msg: "Trend Micro installer checksum verified"
+      when: not tm_installed.stat.exists
+
+    # ----------------------------------------------
+    # 4. Manual installation checkpoint
+    # ----------------------------------------------
+
+    - name: Display manual installation instructions
+      ansible.builtin.debug:
+        msg:
+          - "Installer copied to {{ tm.installer.destination }}"
+          - "On the destination, execute the installer as root."
+          - "Review and accept the agreement if authorized."
+          - "If skipping registration, use Ctrl+D only at the confirmed registration prompt."
+          - "Do not enter a dummy activation code."
+      when: not tm_installed.stat.exists
+
+    - name: Wait for manual installation to finish
+      ansible.builtin.pause:
+        prompt: >-
+          Complete installation on serverc.lab.example.com,
+          then press Enter here to continue verification.
+      when: not tm_installed.stat.exists
+
+    # ----------------------------------------------
+    # 5. Verify installation
+    # ----------------------------------------------
+
+    - name: Verify Trend Micro installation script
+      ansible.builtin.stat:
+        path: "{{ tm.installer.installation_check }}"
+      register: tm_verify
+
+    - name: Assert Trend Micro installation
+      ansible.builtin.assert:
+        that:
+          - tm_verify.stat.exists
+        fail_msg: "Trend Micro installation not detected"
+        success_msg: "Trend Micro installation detected"
+
+    # ----------------------------------------------
+    # 6. Verify service
+    # ----------------------------------------------
+
+    - name: Check Trend Micro service status
+      ansible.builtin.command:
+        argv:
+          - /etc/init.d/splx
+          - status
+      register: tm_service_status
+      changed_when: false
+      failed_when: false
+
+    - name: Assert Trend Micro service status
+      ansible.builtin.assert:
+        that:
+          - tm_service_status.rc == 0
+        fail_msg: "Trend Micro service verification failed"
+        success_msg: "Trend Micro service status command succeeded"
+
+    # ----------------------------------------------
+    # 7. Display verification summary
+    # ----------------------------------------------
+
+    - name: Display Trend Micro verification summary
+      ansible.builtin.debug:
+        msg:
+          software: Trend Micro ServerProtect
+          installed: "{{ tm_verify.stat.exists }}"
+          service_status_rc: "{{ tm_service_status.rc }}"
+          registration_enabled: "{{ tm.installer.license.registration_enabled }}"
+          activation_verified: false

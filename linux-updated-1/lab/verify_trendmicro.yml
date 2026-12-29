@@ -1,0 +1,180 @@
+---
+# ==================================================
+# Trend Micro ServerProtect Verification
+# Lab and Production Validation Modes
+# ==================================================
+
+- name: Verify Trend Micro ServerProtect installation
+  hosts: servera.lab.example.com
+  become: true
+  gather_facts: false
+
+  vars_files:
+    - service_catalogue/rhel.yml
+
+  vars:
+    tm: "{{ service_catalogue.trendmicro }}"
+
+  tasks:
+
+    # --------------------------------------------------
+    # 1. Validate selected mode
+    # --------------------------------------------------
+
+    - name: Validate verification mode
+      ansible.builtin.assert:
+        that:
+          - tm.validation.mode in
+            ['installation_only', 'full_protection']
+
+    # --------------------------------------------------
+    # 2. Check package installation
+    # --------------------------------------------------
+
+    - name: Check installed Trend Micro RPM
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - -q
+          - SProtectLinux
+      register: tm_package
+      changed_when: false
+      failed_when: false
+
+    # --------------------------------------------------
+    # 3. Check service status
+    # --------------------------------------------------
+
+    - name: Check Trend Micro service status
+      ansible.builtin.command:
+        argv:
+          - /etc/init.d/splx
+          - status
+      register: tm_status
+      changed_when: false
+      failed_when: false
+
+    # --------------------------------------------------
+    # 4. Evaluate components
+    # --------------------------------------------------
+
+    - name: Evaluate Trend Micro components
+      ansible.builtin.set_fact:
+
+        tm_installed: >-
+          {{ tm_package.rc == 0 }}
+
+        tm_core_running: >-
+          {{
+            'ServerProtect for Linux core is running'
+            in tm_status.stdout
+          }}
+
+        tm_http_running: >-
+          {{
+            'ServerProtect for Linux httpd is running'
+            in tm_status.stdout
+          }}
+
+        tm_kernel_running: >-
+          {{
+            'splxmod module is running'
+            in tm_status.stdout
+          }}
+
+        tm_scanner_running: >-
+          {{
+            'vsapiapp is running'
+            in tm_status.stdout
+          }}
+
+        tm_cm_registered: >-
+          {{
+            'Control Manager agent is registered'
+            in tm_status.stdout
+            and
+            'not registered' not in tm_status.stdout
+          }}
+
+        # Activation requires an independent vendor-supported check.
+        # Until implemented, do not report activation as verified.
+        tm_activation_verified: false
+
+    # --------------------------------------------------
+    # 5. Calculate installation readiness
+    # --------------------------------------------------
+
+    - name: Calculate installation readiness
+      ansible.builtin.set_fact:
+        tm_installation_ready: >-
+          {{
+            (tm_installed | bool)
+            and (tm_core_running | bool)
+            and (tm_http_running | bool)
+          }}
+
+    # --------------------------------------------------
+    # 6. Calculate protection readiness
+    # --------------------------------------------------
+
+    - name: Calculate protection readiness
+      ansible.builtin.set_fact:
+        tm_protection_ready: >-
+          {{
+            (tm_installation_ready | bool)
+            and (tm_kernel_running | bool)
+            and (tm_scanner_running | bool)
+            and (tm_activation_verified | bool)
+            and (tm_cm_registered | bool)
+          }}
+
+    # --------------------------------------------------
+    # 7. Display verification summary
+    # --------------------------------------------------
+
+    - name: Display Trend Micro verification summary
+      ansible.builtin.debug:
+        msg:
+          software: Trend Micro ServerProtect
+          validation_mode: "{{ tm.validation.mode }}"
+          package_installed: "{{ tm_installed | bool }}"
+          core_running: "{{ tm_core_running | bool }}"
+          http_running: "{{ tm_http_running | bool }}"
+          kernel_module_running: "{{ tm_kernel_running | bool }}"
+          scanning_component_running: "{{ tm_scanner_running | bool }}"
+          control_manager_registered: "{{ tm_cm_registered | bool }}"
+          activation_verified: "{{ tm_activation_verified | bool }}"
+          installation_ready: "{{ tm_installation_ready | bool }}"
+          protection_ready: "{{ tm_protection_ready | bool }}"
+
+    # --------------------------------------------------
+    # 8. Lab validation
+    # --------------------------------------------------
+
+    - name: Validate lab installation
+      ansible.builtin.assert:
+        that:
+          - tm_installation_ready | bool
+        success_msg: >-
+          LAB INSTALLATION PASSED.
+          Antivirus protection is not necessarily operational.
+        fail_msg: >-
+          LAB INSTALLATION FAILED.
+          Required installation components are unavailable.
+      when: tm.validation.mode == 'installation_only'
+
+    # --------------------------------------------------
+    # 9. Production validation
+    # --------------------------------------------------
+
+    - name: Validate production protection
+      ansible.builtin.assert:
+        that:
+          - tm_protection_ready | bool
+        success_msg: >-
+          Production protection verification PASSED.
+        fail_msg: >-
+          PRODUCTION VERIFICATION FAILED.
+          Required scanning, activation or registration
+          checks are not satisfied.
+      when: tm.validation.mode == 'full_protection'

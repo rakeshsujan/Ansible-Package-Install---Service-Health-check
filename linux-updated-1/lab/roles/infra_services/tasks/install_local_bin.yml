@@ -1,0 +1,122 @@
+---
+# --------------------------------------------------
+# 1. Check whether software is already installed
+# --------------------------------------------------
+
+- name: Check installed binary software package
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - -q
+      - "{{ item.value.package }}"
+  register: binary_package_check
+  changed_when: false
+  failed_when: false
+
+
+# --------------------------------------------------
+# 2. Copy installer to destination
+# --------------------------------------------------
+
+- name: Copy binary installer to destination
+  ansible.builtin.copy:
+    src: "{{ item.value.installer.source }}"
+    dest: "{{ item.value.installer.destination }}"
+    owner: root
+    group: root
+    mode: '0700'
+  when: binary_package_check.rc != 0
+
+
+# --------------------------------------------------
+# 3. Verify installer checksum
+# --------------------------------------------------
+
+- name: Calculate binary installer checksum
+  ansible.builtin.stat:
+    path: "{{ item.value.installer.destination }}"
+    checksum_algorithm: sha256
+  register: binary_checksum
+  when: binary_package_check.rc != 0
+
+
+- name: Verify binary installer checksum
+  ansible.builtin.assert:
+    that:
+      - binary_checksum.stat.checksum ==
+        item.value.installer.checksum
+    fail_msg: "Binary installer checksum mismatch"
+    success_msg: "Binary installer checksum verified"
+  when: binary_package_check.rc != 0
+
+
+# --------------------------------------------------
+# 4. Validate lab installation settings
+# --------------------------------------------------
+
+- name: Validate binary installer lab configuration
+  ansible.builtin.assert:
+    that:
+      - item.value.installer.agreement.accept | bool
+      - not (
+          item.value.installer.license.registration_enabled
+          | default(false)
+          | bool
+        )
+      - not (
+          item.value.installer.control_manager.enabled
+          | default(false)
+          | bool
+        )
+    fail_msg: >-
+      This lab worker requires approved agreement acceptance,
+      disabled Control Manager registration, and disabled activation.
+      Production registration must use a separately validated method.
+  when: binary_package_check.rc != 0
+
+
+# --------------------------------------------------
+# 5. Execute binary installer - lab mode
+# --------------------------------------------------
+
+- name: Install configured binary software in lab mode
+  ansible.builtin.command:
+    argv:
+      - "{{ item.value.installer.destination }}"
+    stdin: "yes\nn\n"
+    stdin_add_newline: false
+  register: binary_install_result
+  when: binary_package_check.rc != 0
+  no_log: true
+
+
+# --------------------------------------------------
+# 6. Verify installation
+# --------------------------------------------------
+
+- name: Verify installed binary package
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - -q
+      - "{{ item.value.package }}"
+  register: binary_package_verify
+  changed_when: false
+  failed_when: binary_package_verify.rc != 0
+
+
+# --------------------------------------------------
+# 7. Display installation summary
+# --------------------------------------------------
+
+- name: Display binary installation summary
+  ansible.builtin.debug:
+    msg:
+      software: "{{ item.key }}"
+      package: "{{ item.value.package }}"
+      installed: "{{ binary_package_verify.rc == 0 }}"
+      installation_method: local_bin
+      registration_enabled: false
+      control_manager_enabled: false
+      activation_verified: false
+      protection_verified: false

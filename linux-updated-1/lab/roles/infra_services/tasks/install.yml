@@ -1,0 +1,29 @@
+---
+- name: Install configured infrastructure packages
+  ansible.builtin.package:
+    name: "{{ item.value.package }}"
+    state: present
+  loop: "{{ service_catalogue | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - item.value.deploy | default(false) | bool
+    - item.value.install_method | default('package') == 'package'
+
+- name: Install configured local RPM packages
+  ansible.builtin.include_tasks: install_local_rpm.yml
+  loop: "{{ service_catalogue | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - item.value.deploy | default(false) | bool
+    - item.value.install_method | default('package') == 'local_rpm'
+
+- name: Install configured local binary software
+  ansible.builtin.include_tasks: install_local_bin.yml
+  loop: "{{ service_catalogue | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - item.value.deploy | default(false) | bool
+    - item.value.install_method | default('package') == 'local_bin'

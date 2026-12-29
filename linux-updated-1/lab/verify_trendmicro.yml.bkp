@@ -1,0 +1,81 @@
+---
+- name: Verify Trend Micro ServerProtect installation
+  hosts: serverc.lab.example.com
+  become: true
+  gather_facts: false
+
+  tasks:
+
+    - name: Check installed Trend Micro RPM
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - -q
+          - SProtectLinux
+      register: tm_package
+      changed_when: false
+      failed_when: false
+
+    - name: Check Trend Micro service status
+      ansible.builtin.command:
+        argv:
+          - /etc/init.d/splx
+          - status
+      register: tm_status
+      changed_when: false
+      failed_when: false
+
+    - name: Evaluate Trend Micro components
+      ansible.builtin.set_fact:
+        tm_installed: "{{ tm_package.rc == 0 }}"
+        tm_core_running: >-
+          {{
+            'ServerProtect for Linux core is running'
+            in tm_status.stdout
+          }}
+        tm_http_running: >-
+          {{
+            'ServerProtect for Linux httpd is running'
+            in tm_status.stdout
+          }}
+        tm_kernel_running: >-
+          {{
+            'splxmod module is running'
+            in tm_status.stdout
+          }}
+        tm_scanner_running: >-
+          {{
+            'vsapiapp is running'
+            in tm_status.stdout
+          }}
+        tm_cm_registered: >-
+          {{
+            'Control Manager agent is not registered'
+            not in tm_status.stdout
+            and 'Control Manager agent is registered'
+            in tm_status.stdout
+          }}
+
+    - name: Display Trend Micro verification results
+      ansible.builtin.debug:
+        msg:
+          package_installed: "{{ tm_installed }}"
+          core_running: "{{ tm_core_running }}"
+          http_running: "{{ tm_http_running }}"
+          kernel_module_running: "{{ tm_kernel_running }}"
+          scanning_component_running: "{{ tm_scanner_running }}"
+          control_manager_registered: "{{ tm_cm_registered }}"
+          activation_verified: false
+
+    - name: Fail if required scanning components are unavailable
+      ansible.builtin.assert:
+        that:
+          - tm_installed | bool
+          - tm_core_running | bool
+          - tm_kernel_running | bool
+          - tm_scanner_running | bool
+        fail_msg: >-
+          Trend Micro installation is incomplete or
+          required scanning components are not running.
+        success_msg: >-
+          Required Trend Micro components are running.
